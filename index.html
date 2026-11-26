@@ -57,6 +57,7 @@
   .btn-small { background: #ddd; border: 1px solid #000; padding: 2px 6px; cursor: pointer; font-weight: bold; font-size: 10px; }
   .btn-ban { background: #f44336; color: white; }
   .btn-money { background: #4caf50; color: white; }
+  .btn-role { background: #ff9800; color: black; }
   
   .money-input { width: 60px; padding: 3px; border: 1px solid #88a0b8; font-family: Verdana; font-size: 11px; margin-right: 5px; }
 
@@ -82,6 +83,7 @@
   <a id="nav-download" onclick="goTo('download')">Скачать</a>
   <a id="nav-auth" onclick="goTo('auth')">Войти</a>
   <a id="nav-profile" onclick="goTo('profile')" style="display:none;">Профиль</a>
+  <!-- Кнопка админки скрыта по умолчанию -->
   <a id="nav-admin" class="admin-only" onclick="goTo('admin')">Игроки (Админ)</a>
 </nav>
 
@@ -180,60 +182,34 @@
   let editingPostId = null; 
 
   // ==========================================
-  // СОБСТВЕННЫЙ АЛГОРИТМ СЖАТИЯ (LZ77)
+  // АЛГОРИТМ СЖАТИЯ (LZ77)
   // ==========================================
-  
   function customLZ77Compress(input) {
-      let result = "";
-      let i = 0;
-      const windowSize = 8192; 
-      const maxMatchLength = 255; 
-      const hashTable = {};
-      
+      let result = ""; let i = 0; const windowSize = 8192; const maxMatchLength = 255; const hashTable = {};
       while (i < input.length) {
-          let bestLength = 0;
-          let bestDistance = 0;
-          let key = input.substring(i, i + 3);
-          
+          let bestLength = 0; let bestDistance = 0; let key = input.substring(i, i + 3);
           if (key.length === 3 && hashTable[key] !== undefined) {
               let j = hashTable[key];
               if (i - j <= windowSize) {
                   let length = 0;
-                  while (length < maxMatchLength && 
-                         i + length < input.length && 
-                         input[j + length] === input[i + length]) {
-                      length++;
-                  }
-                  if (length > bestLength) {
-                      bestLength = length;
-                      bestDistance = i - j;
-                  }
+                  while (length < maxMatchLength && i + length < input.length && input[j + length] === input[i + length]) length++;
+                  if (length > bestLength) { bestLength = length; bestDistance = i - j; }
               }
           }
-          
           if (key.length === 3) hashTable[key] = i;
-          
-          if (bestLength >= 5) { 
-              result += `~${bestDistance},${bestLength}~`;
-              i += bestLength;
-          } else {
-              result += input[i];
-              i++;
-          }
+          if (bestLength >= 5) { result += `~${bestDistance},${bestLength}~`; i += bestLength; } else { result += input[i]; i++; }
       }
       return result;
   }
 
   function customLZ77Decompress(input) {
-      let result = "";
-      let i = 0;
+      let result = ""; let i = 0;
       while (i < input.length) {
           if (input[i] === '~') {
               let closeIdx = input.indexOf('~', i + 1);
               if (closeIdx === -1) { result += input.slice(i); break; }
               let parts = input.slice(i + 1, closeIdx).split(',');
-              let distance = parseInt(parts[0]);
-              let length = parseInt(parts[1]);
+              let distance = parseInt(parts[0]); let length = parseInt(parts[1]);
               let startCopy = result.length - distance;
               for (let j = 0; j < length; j++) result += result[startCopy + j];
               i = closeIdx + 1;
@@ -242,26 +218,15 @@
       return result;
   }
 
-  // Функция сжатия с двойной проверкой на целостность
   function safeZipCompress(input) {
       if (!input) return input;
       let compressed = customLZ77Compress(input);
-      
-      // Проверка: если сжатие не удалось (стало больше) - возвращаем оригинал
       if (compressed.length >= input.length) return input;
-      
-      // Двойная проверка: пробуем распаковать обратно и сравнить
       try {
           let decompressed = customLZ77Decompress(compressed);
-          if (decompressed === input) {
-              return "Z:" + compressed; // Всё ок, ставим метку ZIP
-          } else {
-              console.warn("Ошибка сжатия: данные повреждены. Сохраняем оригинал.");
-              return input;
-          }
-      } catch (e) {
+          if (decompressed === input) return "Z:" + compressed;
           return input;
-      }
+      } catch (e) { return input; }
   }
 
   function safeZipDecompress(input) {
@@ -283,10 +248,17 @@
     document.getElementById('customAlert').style.display = 'block';
   }
 
+  // --- ЗАЩИТА ОТ ПЕРЕХОДА В АДМИНКУ ---
   function goTo(pageId) {
-    if ((pageId === 'admin' || pageId === 'profile') && !currentUser) {
-      showAlert("Сначала войдите в аккаунт!");
-      pageId = 'auth';
+    // Если пытается зайти в админку, но он не админ — выкидываем
+    if (pageId === 'admin' && (!currentUser || currentUser.role !== 'Admin')) {
+        showAlert("У вас нет прав для входа в админ-панель!");
+        pageId = 'home';
+    }
+    // Если пытается зайти в профиль без входа
+    if (pageId === 'profile' && !currentUser) {
+        showAlert("Сначала войдите в аккаунт!");
+        pageId = 'auth';
     }
 
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -388,7 +360,7 @@
       reader.readAsDataURL(file);
   }
 
-  // --- ПОСТЫ (ЗАГРУЗКА) ---
+  // --- ПОСТЫ ---
   function loadPosts() {
     fetch(`${FB_URL}/posts.json`)
       .then(res => res.json())
@@ -412,6 +384,7 @@
               }
           }
 
+          // Кнопки управления видят только админы
           let controlsHtml = '';
           if (currentUser && currentUser.role === 'Admin') {
               controlsHtml = `
@@ -439,7 +412,9 @@
   }
 
   async function savePost() {
-    if (!currentUser || currentUser.role !== 'Admin') return;
+    // ЖЕСТКАЯ ПРОВЕРКА ПРАВ
+    if (!currentUser || currentUser.role !== 'Admin') return showAlert("У вас нет прав!");
+    
     const text = document.getElementById('newPostText').value.trim();
     if (!text && !currentImageBase64) return showAlert("Напишите текст или прикрепите картинку!");
 
@@ -465,13 +440,9 @@
 
     if (editingPostId) {
         postData.isEdited = true;
-        await fetch(`${FB_URL}/posts/${editingPostId}.json`, {
-            method: 'PUT', body: JSON.stringify(postData)
-        });
+        await fetch(`${FB_URL}/posts/${editingPostId}.json`, { method: 'PUT', body: JSON.stringify(postData) });
     } else {
-        await fetch(`${FB_URL}/posts.json`, {
-            method: 'POST', body: JSON.stringify(postData)
-        });
+        await fetch(`${FB_URL}/posts.json`, { method: 'POST', body: JSON.stringify(postData) });
     }
 
     cancelEdit();
@@ -479,6 +450,7 @@
   }
 
   function startEdit(postId) {
+      if (!currentUser || currentUser.role !== 'Admin') return;
       fetch(`${FB_URL}/posts/${postId}.json`)
         .then(res => res.json())
         .then(data => {
@@ -493,15 +465,14 @@
                 preview.src = currentImageBase64;
                 preview.style.display = 'block';
             }
-            
             window.scrollTo(0, document.body.scrollHeight);
         });
   }
 
   function deletePost(postId) {
+      if (!currentUser || currentUser.role !== 'Admin') return;
       if (confirm("Удалить этот пост?")) {
-          fetch(`${FB_URL}/posts/${postId}.json`, { method: 'DELETE' })
-            .then(() => loadPosts());
+          fetch(`${FB_URL}/posts/${postId}.json`, { method: 'DELETE' }).then(() => loadPosts());
       }
   }
 
@@ -519,6 +490,11 @@
 
   // --- АДМИНКА (ИГРОКИ) ---
   function loadPlayers() {
+    // Защита: даже если функцию вызовут через консоль, данные не загрузятся
+    if (!currentUser || currentUser.role !== 'Admin') {
+        return showAlert("Доступ запрещен!");
+    }
+
     fetch(`${FB_URL}/users.json`)
       .then(res => res.json())
       .then(data => {
@@ -528,14 +504,21 @@
 
         for (let user in data) {
           const u = data[user];
+          
+          // Кнопка Бана
           const banBtn = u.banned 
             ? `<button class="btn-small btn-money" onclick="toggleBan('${user}', false)">Разбанить</button>`
             : `<button class="btn-small btn-ban" onclick="toggleBan('${user}', true)">Забанить</button>`;
+
+          // Кнопка смены роли
+          const roleBtn = u.role === 'Admin'
+            ? `<button class="btn-small btn-role" onclick="changeRole('${user}', 'Player')">Снять админа</button>`
+            : `<button class="btn-small btn-role" onclick="changeRole('${user}', 'Admin')">Сделать админом</button>`;
           
-          // Поле ввода для выдачи Реплов
+          // Поле выдачи реплов
           const moneyControls = `
             <div style="display:flex; align-items:center;">
-              <span style="margin-right:5px; font-weight:bold;">${u.money || 0} Р&</span>
+              <span style="margin-right:5px; font-weight:bold; min-width: 50px;">${u.money || 0} Р&</span>
               <input type="number" id="moneyInput_${user}" class="money-input" value="10">
               <button class="btn-small btn-money" onclick="giveMoney('${user}')">Выдать</button>
             </div>
@@ -547,7 +530,10 @@
               <td>${u.role || 'Player'}</td>
               <td>${moneyControls}</td>
               <td>${u.banned ? '<span style="color:red;">Бан</span>' : '<span style="color:green;">ОК</span>'}</td>
-              <td>${banBtn}</td>
+              <td style="display:flex; flex-direction:column; gap:4px;">
+                ${banBtn}
+                ${roleBtn}
+              </td>
             </tr>
           `;
         }
@@ -555,27 +541,42 @@
   }
 
   function toggleBan(username, banState) {
-    fetch(`${FB_URL}/users/${username}/banned.json`, {
-      method: 'PUT', body: banState ? "true" : "false"
-    }).then(() => loadPlayers());
+    if (!currentUser || currentUser.role !== 'Admin') return;
+    fetch(`${FB_URL}/users/${username}/banned.json`, { method: 'PUT', body: banState ? "true" : "false" })
+      .then(() => loadPlayers());
   }
 
-  // Выдача Реплов (с поддержкой отрицательных чисел)
+  // Смена роли (Игрок <-> Админ)
+  function changeRole(username, newRole) {
+    if (!currentUser || currentUser.role !== 'Admin') return;
+    // Запрещаем снимать админку с самого себя, чтобы не потерять доступ
+    if (username === currentUser.username && newRole === 'Player') {
+        return showAlert("Вы не можете снять права администратора с самого себя!");
+    }
+
+    if (confirm(`Вы уверены, что хотите изменить роль игрока ${username} на ${newRole}?`)) {
+        fetch(`${FB_URL}/users/${username}/role.json`, { 
+            method: 'PUT', body: JSON.stringify(newRole) 
+        }).then(() => loadPlayers());
+    }
+  }
+
+  // Выдача Реплов
   function giveMoney(username) {
+    if (!currentUser || currentUser.role !== 'Admin') return;
+    
     const input = document.getElementById(`moneyInput_${username}`);
     const amount = parseInt(input.value);
     
     if (isNaN(amount) || amount === 0) {
-        return showAlert("Введите корректное число (например, 50 или -100).");
+        return showAlert("Введите корректное число.");
     }
 
-    // Получаем текущее значение, чтобы прибавить/отнять
     fetch(`${FB_URL}/users/${username}/money.json`)
       .then(res => res.json())
       .then(currentMoney => {
           let newMoney = (currentMoney || 0) + amount;
-          // Ограничение, чтобы не уйти в минус (по желанию можно убрать)
-          if (newMoney < 0) newMoney = 0; 
+          if (newMoney < 0) newMoney = 0; // Не уходим в минус
 
           fetch(`${FB_URL}/users/${username}/money.json`, {
             method: 'PUT', body: newMoney
@@ -583,9 +584,13 @@
       });
   }
 
-  function openRegModal() { document.getElementById('modal').style.display = 'flex'; }
+  function openRegModal() { 
+      if (!currentUser || currentUser.role !== 'Admin') return;
+      document.getElementById('modal').style.display = 'flex'; 
+  }
 
   function registerPlayer() {
+    if (!currentUser || currentUser.role !== 'Admin') return;
     const nick = document.getElementById('regNick').value.trim();
     const pass = document.getElementById('regPass').value.trim();
     if (!nick || !pass) return showAlert("Заполните все поля!");
